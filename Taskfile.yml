@@ -1,0 +1,121 @@
+# Pebble the penguin: commands to rebuild and check the animation set.
+# Install Task: https://taskfile.dev  ·  Run `task` to list everything.
+version: '3'
+
+vars:
+  PY: python
+  ANIMS: walk run talk shout jump eat drink
+  # AniCraft layer ids per scene in pebble.anicraft (flipper_R … foot_L, then the prop layer)
+  IDS_WALK: 203 204 205 206 207 208 209 210 211
+  IDS_RUN: 185 186 187 188 189 190 191 192 193
+  IDS_TALK: 167 168 169 170 171 172 173 174 175
+  IDS_SHOUT: 149 150 151 152 153 154 155 156 157
+  IDS_JUMP: 131 132 133 134 135 136 137 138 139
+  IDS_EAT: 106 107 108 109 110 111 112 113 114 124
+  IDS_DRINK: 82 83 84 85 86 87 88 89 90 100
+
+tasks:
+  default:
+    desc: List all tasks
+    silent: true
+    cmds:
+      - task --list
+
+  gen:
+    desc: "Generate one animation's AniCraft macro, e.g. task gen ANIM=walk"
+    requires:
+      vars: [ANIM]
+    vars:
+      IDS:
+        sh: |
+          case "{{.ANIM}}" in
+            walk) echo "{{.IDS_WALK}}";; run) echo "{{.IDS_RUN}}";; talk) echo "{{.IDS_TALK}}";;
+            shout) echo "{{.IDS_SHOUT}}";; jump) echo "{{.IDS_JUMP}}";; eat) echo "{{.IDS_EAT}}";;
+            drink) echo "{{.IDS_DRINK}}";; *) echo "unknown";;
+          esac
+    preconditions:
+      - sh: '[ "{{.IDS}}" != "unknown" ]'
+        msg: "ANIM must be one of: {{.ANIMS}}"
+    cmds:
+      - mkdir -p macros
+      - '{{.PY}} gen.py {{.ANIM}} macros/{{.ANIM}}.json {{.IDS}}'
+
+  gen:all:
+    desc: Regenerate every animation's AniCraft macro into macros/
+    cmds:
+      - for: { var: ANIMS, split: ' ' }
+        task: gen
+        vars: { ANIM: '{{.ITEM}}' }
+
+  check:gen:
+    desc: "Dry-run the generator for every animation (expects 650/520/650/825/775/999/962 steps)"
+    cmds:
+      - for: { var: ANIMS, split: ' ' }
+        cmd: '{{.PY}} gen.py {{.ITEM}} {{.TMP}} 1 2 3 4 5 6 7 8 9 10'
+    vars:
+      TMP: '{{.TASKFILE_DIR}}/.gen_check.json'
+
+  check:lottie:
+    desc: Validate every Lottie file (JSON, 600x600, 48 fps, frame counts)
+    cmds:
+      - '{{.PY}} tools/check_lottie.py lottie/pebble_walk.json lottie/pebble_run.json lottie/pebble_talk.json lottie/pebble_shout.json lottie/pebble_jump.json lottie/pebble_eat.json lottie/pebble_drink.json'
+
+  check:files:
+    desc: Make sure every deliverable is present
+    cmds:
+      - |
+        missing=0
+        for f in pebble.anicraft gen.py design/pebble_character_sheet.html preview/pebble_base.png; do
+          [ -f "$f" ] || { echo "missing $f"; missing=1; }
+        done
+        for a in {{.ANIMS}}; do
+          for f in lottie/pebble_$a.json preview/pebble_$a.gif macros/$a.json; do
+            [ -f "$f" ] || { echo "missing $f"; missing=1; }
+          done
+        done
+        [ $missing = 0 ] && echo "all files present"
+        exit $missing
+
+  check:
+    desc: Run every check
+    cmds:
+      - task: check:files
+      - task: check:lottie
+      - task: check:gen
+
+  open:sheet:
+    desc: Open the offline character sheet in your browser
+    cmds:
+      - '{{.PY}} -c "import webbrowser, pathlib; webbrowser.open(pathlib.Path(''design/pebble_character_sheet.html'').resolve().as_uri())"'
+
+  open:canvas:
+    desc: Open the online design canvas (Claude artifact)
+    cmds:
+      - '{{.PY}} -c "import webbrowser; webbrowser.open(''https://claude.ai/artifact/WuR3YAXdkumMpbLBYDUHw8'')"'
+
+  open:lottie-preview:
+    desc: Open the LottieFiles previewer; drag a file from lottie/ onto it
+    cmds:
+      - '{{.PY}} -c "import webbrowser; webbrowser.open(''https://lottiefiles.com/preview'')"'
+
+  open:anicraft:
+    desc: Open pebble.anicraft with the app registered for it (AniCraft)
+    platforms: [windows]
+    cmds:
+      - cmd /c start "" pebble.anicraft
+
+  anicraft:ranges:
+    desc: Print the scene → movie-frame ranges used for the Lottie/GIF exports in AniCraft
+    silent: true
+    cmds:
+      - |
+        echo "AniCraft export ranges (File > Export > Lottie / GIF, 'from' and 'to' movie frames):"
+        echo "  base   0        (character still)"
+        echo "  walk   1 - 48"
+        echo "  run   49 - 72"
+        echo "  talk  73 - 120"
+        echo "  shout 121 - 168"
+        echo "  jump  169 - 216"
+        echo "  eat   217 - 288"
+        echo "  drink 289 - 360"
+        echo "Apply a macro inside AniCraft: macro.run {\"path\": \"<repo>/macros/<anim>.json\"} on its scene."
